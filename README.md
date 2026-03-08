@@ -9,10 +9,39 @@
 ## 功能概览
 
 - 接收飞书应用机器人事件回调：`POST /feishu/events`
+- 接收飞书卡片交互回调：`POST /feishu/card/callback`
+- 兼容新版 `card.action.trigger` 与旧版卡片交互回调结构
+- 作为 Deeting 桌面端的公网 ingress 边界，而不是让 Tauri 应用直接暴露 Feishu 回调地址
 - 简单签名校验（可选，依赖 `FEISHU_CALLBACK_SECRET`）
 - 将消息事件写入内存队列，供桌面端长轮询拉取
-- 接收来自桌面端的回复，并调用飞书开放平台发送文本消息
+- 接收来自桌面端的结果，并将其转换为文本回复或卡片回调响应
 - 内存级 agent/事件管理，没有持久化依赖，部署非常轻量
+
+## 架构边界
+
+当前推荐边界为：
+
+`Feishu Open Platform -> deeting-relay -> Deeting Desktop -> deeting-relay -> Feishu Open Platform`
+
+职责划分如下：
+
+- `deeting-relay`
+  - 对外暴露公网 HTTP 地址
+  - 持有 Feishu 机器人凭据与回调校验配置
+  - 接收 Feishu 事件或卡片回调
+  - 将归一化后的事件转交给桌面端
+  - 使用飞书开放平台接口发送回复或更新
+- `Deeting Desktop`
+  - 通过 `X-Relay-Secret` 与 relay 建立信任
+  - 注册 agent 并轮询拉取待处理事件
+  - 执行本地模型、工具和工作流
+  - 把执行结果返回给 relay
+
+这意味着：
+
+- Tauri 桌面端不是 Feishu 的公网回调入口
+- `FEISHU_BOT_APP_ID` / `FEISHU_BOT_APP_SECRET` 不应存入桌面配置
+- 桌面端配置只需要 relay 地址和共享密钥
 
 ## 环境变量配置
 
@@ -96,10 +125,18 @@ docker compose up -d
 
 1. 部署 relay，假设外网地址为 `https://your-relay.example.com`
 2. 在飞书开放平台中，将机器人事件回调地址配置为 `https://your-relay.example.com/feishu/events`
-3. 在 Deeting 桌面端设置页的“桌面 Relay 转发”卡片中填写：
+3. 如需处理交互卡片，在飞书开放平台中，将卡片回调地址配置为 `https://your-relay.example.com/feishu/card/callback`
+4. 在 Deeting 桌面端设置页的“桌面 Relay 转发”卡片中填写：
    - Relay 服务地址：`https://your-relay.example.com`
    - 共享密钥：与 `RELAY_SHARED_SECRET` 一致
-4. 保存后，桌面端会注册 agent，并通过长轮询拉取 Feishu 事件
+5. 保存后，桌面端会注册 agent，并通过长轮询拉取 Feishu 事件
+
+当前实现状态：
+
+- 已实现：飞书消息事件进入 relay，再由桌面端轮询消费
+- 已实现：桌面端执行后通过 relay 发送文本回复
+- 已实现：飞书卡片交互回调入口与桌面端结构化动作处理（第一批支持 monitor 风格动作和 Toast 响应）
+- 待增强：延时更新卡片、复杂卡片模板更新、多事件持久化与更细粒度路由
 
 ## 安全建议
 

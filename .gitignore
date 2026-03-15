@@ -9,5 +9,5 @@ deeting-relay
 coverage.out
 .DS_Store
 .env
-.env.*
+
 
